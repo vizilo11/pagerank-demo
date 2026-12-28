@@ -1,0 +1,496 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PageRank lépésről lépésre</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #eef2f0; --panel: #ffffff; --ink: #17252b; --muted: #54666d; --line: #c9d3d0;
+  --edge: #8a9ca1; --node: #17645f; --node-ink: #ffffff; --flow: #c2410c; --flow-ink: #ffffff;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #101a1d; --panel: #19262a; --ink: #e6eeec; --muted: #9fb1b4; --line: #33454a;
+    --edge: #6d8288; --node: #2a8079; --node-ink: #ffffff; --flow: #fb923c; --flow-ink: #1c1006;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.45 system-ui, sans-serif;
+  min-height: 100vh; display: flex; flex-direction: column; }
+header { padding: 16px 20px 10px; }
+h1 { margin: 0; font-size: 1.5rem; line-height: 1.2; }
+header p { margin: 4px 0 0; color: var(--muted); max-width: 75ch; }
+main { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; padding: 6px 20px 20px; }
+.stage { display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.tools { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px; border-bottom: 1px solid var(--line); }
+.tools .gap { flex: 1; }
+svg { flex: 1; width: 100%; min-height: 460px; display: block; touch-action: none; user-select: none; -webkit-user-select: none; }
+svg[data-tool=move] .node { cursor: grab; }
+svg[data-tool=node] { cursor: copy; }
+svg[data-tool=edge] .node { cursor: crosshair; }
+svg[data-tool=del] :is(.node, .hit) { cursor: pointer; }
+svg[data-tool=del] .edge:hover .wire { stroke: var(--flow); }
+svg[data-tool=del] .node:hover circle { fill: var(--flow); }
+#msg { min-height: 2.9em; padding: 8px 12px; border-top: 1px solid var(--line); color: var(--muted); font-size: .92rem; }
+button { font: inherit; font-size: .92rem; color: var(--ink); background: transparent; border: 1px solid var(--line);
+  border-radius: 7px; padding: 8px 12px; min-height: 40px; cursor: pointer; }
+button:hover:not(:disabled) { border-color: var(--ink); }
+button:disabled { opacity: .45; cursor: default; }
+button[aria-pressed=true] { background: var(--ink); color: var(--panel); border-color: var(--ink); }
+:focus-visible { outline: 3px solid var(--flow); outline-offset: 2px; }
+aside { display: flex; flex-direction: column; gap: 16px; }
+.controls { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+#next { grid-column: 1 / -1; min-height: 60px; font-size: 1.08rem; font-weight: 650; background: var(--flow); color: var(--flow-ink); border-color: var(--flow); }
+.speed { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: .92rem; }
+.speed input { flex: 1; accent-color: var(--node); min-width: 0; }
+.stats { display: flex; justify-content: space-between; border-block: 1px solid var(--line); padding: 8px 0; font-variant-numeric: tabular-nums; }
+h2 { font-size: 1rem; margin: 0 0 6px; }
+#bars { position: relative; }
+.bar { position: absolute; left: 0; right: 0; height: 26px; display: grid; grid-template-columns: 20px 1fr 54px; align-items: center; gap: 8px;
+  transition: transform .35s; font-variant-numeric: tabular-nums; }
+.bar b { text-align: center; }
+.bar i { display: block; height: 14px; background: var(--node); border-radius: 0 3px 3px 0; min-width: 1px; }
+.bar span { text-align: right; }
+.wire { fill: none; stroke: var(--edge); }
+.edge.on .wire { stroke: var(--flow); }
+.hit { fill: none; stroke: transparent; stroke-width: 18; }
+.node circle { fill: var(--node); }
+.node .ring { fill: none; stroke: var(--node); stroke-width: 2; stroke-dasharray: 5 4; }
+.node.sel circle { stroke: var(--flow); stroke-width: 4; }
+.node text { fill: var(--node-ink); text-anchor: middle; pointer-events: none; font-variant-numeric: tabular-nums; }
+.tag rect { fill: var(--flow); }
+.tag text { fill: var(--flow-ink); text-anchor: middle; font-weight: 650; font-variant-numeric: tabular-nums; }
+.tag { pointer-events: none; }
+.sinklabel { fill: var(--muted); text-anchor: middle; font-size: 12px; }
+@media (max-width: 860px) {
+  header { padding-inline: 12px; }
+  main { grid-template-columns: minmax(0, 1fr); padding-inline: 12px; }
+  svg { min-height: 400px; }
+}
+@media (prefers-reduced-motion: reduce) { .bar { transition: none; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>PageRank lépésről lépésre</h1>
+  <p>Minden csúcs 1-ről indul. Egy lépésben mindegyik egyenlően szétosztja az értékét a belőle kimenő éleken.</p>
+</header>
+<main>
+  <section class="stage" aria-label="Gráf">
+    <div class="tools" role="group" aria-label="Szerkesztés">
+      <button data-tool="move">Mozgatás</button>
+      <button data-tool="node">Új csúcs</button>
+      <button data-tool="edge">Új él</button>
+      <button data-tool="del">Törlés</button>
+      <span class="gap"></span>
+      <button id="random">Véletlen gráf</button>
+      <button id="default">Eredeti gráf</button>
+    </div>
+    <svg id="svg" role="img" aria-label="Irányított gráf, a csúcsokban az aktuális értékkel"></svg>
+    <div id="msg" aria-live="polite"></div>
+  </section>
+  <aside>
+    <div class="controls">
+      <button id="next"></button>
+      <button id="full">Teljes lépés</button>
+      <button id="play">Lejátszás</button>
+      <button id="back">Előző lépés</button>
+      <button id="reset">Újra 1-ről</button>
+      <label class="speed">Sebesség <input id="speed" type="range" min="-1" max="2" step="0.25" value="0"></label>
+    </div>
+    <div class="stats"><span>Lépések: <b id="count">0</b></span><span>Összeg: <b id="sum"></b></span></div>
+    <div><h2>Rangsor</h2><div id="bars"></div></div>
+  </aside>
+</main>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const svg = $('svg');
+const KEY = 'pagerank-demo';
+const EPS = 5e-4;
+
+const DEFAULT = {
+  nodes: { A: [.12, .30], B: [.40, .13], C: [.37, .50], D: [.65, .34], E: [.14, .80], F: [.55, .85], G: [.87, .66], H: [.89, .15] },
+  edges: 'AB AC BC BD CA CE DC DG DH EA EF FC FG GD'
+};
+
+let nodes, edges;          // nodes: {id, x, y, v} (x, y a vászon arányában), edges: {a, b}
+let phase = 0;             // 0: nyugalom, 1: az éleken látszik, mennyi fog átmenni
+let steps = 0, history = [];
+let anim = null;           // {kind: 'show' | 'move', t, last, dur}
+let remaining = 0;         // hány ütem van még hátra az automatikus futásból
+let tool = 'move', from = null, drag = null, pointer = null;
+let W = 800, H = 560, S = 1;
+
+const node = id => nodes.find(n => n.id === id);
+const outdeg = id => edges.filter(e => e.a === id).length;
+const flow = e => node(e.a).v / outdeg(e.a);
+const hasEdge = (a, b) => edges.some(e => e.a === a && e.b === b);
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+const fmt = x => x > 0 && x < EPS ? '≈0' : String(+x.toFixed(3)).replace('.', ',');
+
+/* ---------- Az algoritmus: egy lépés ---------- */
+function nextValues() {
+  const v = Object.fromEntries(nodes.map(n => [n.id, n.v]));
+  for (const e of edges) {
+    const f = flow(e);
+    v[e.a] -= f;
+    v[e.b] += f;
+  }
+  for (const id in v) if (Math.abs(v[id]) < 1e-12) v[id] = 0;
+  return v;
+}
+
+function commitMove() {
+  const v = nextValues();
+  const change = Math.max(...nodes.map(n => Math.abs(v[n.id] - n.v)));
+  history.push(nodes.map(n => n.v));
+  nodes.forEach(n => n.v = v[n.id]);
+  steps++;
+  phase = 0;
+  if (change < EPS && remaining > 2) {
+    remaining = 0;
+    say('Az értékek már nem változnak érdemben, a lejátszás megállt.');
+    return;
+  }
+  say();
+}
+
+/* ---------- Ütemek, animáció ---------- */
+function startPhase() {
+  if (anim || !edges.length) { remaining = anim ? remaining : 0; return; }
+  if (phase === 0) {
+    phase = 1;
+    anim = { kind: 'show', dur: remaining > 1 ? 1100 : 250 };
+  } else {
+    anim = { kind: 'move', dur: 1500 };
+  }
+  anim.t = 0;
+  anim.last = performance.now();
+  say();
+  requestAnimationFrame(tick);
+}
+function tick(now) {
+  if (!anim) return;
+  anim.t += Math.max(0, now - anim.last) * 2 ** +$('speed').value / anim.dur;
+  anim.last = now;
+  if (anim.t >= 1) finish(); else requestAnimationFrame(tick);
+  draw();
+}
+function finish() {
+  const kind = anim.kind;
+  anim = null;
+  if (kind === 'move') commitMove();
+  remaining = Math.max(0, remaining - 1);
+  if (remaining) startPhase();
+}
+function run(n) { remaining = n; startPhase(); draw(); }
+/* Minden futó dolgot lezár, hogy a gráf biztonságosan módosítható legyen. */
+function settle() {
+  remaining = 0;
+  if (anim) finish();
+}
+function edited(text) {
+  phase = 0;
+  history = [];
+  save();
+  say(text);
+  draw();
+}
+
+/* ---------- Gráf ---------- */
+function setGraph(g) {
+  settle();
+  nodes = Object.entries(g.nodes).map(([id, [x, y]]) => ({ id, x, y, v: 1 }));
+  edges = g.edges.split(' ').filter(Boolean).map(s => ({ a: s[0], b: s[1] }));
+  steps = 0;
+  from = null;
+  edited();
+}
+function save() {
+  try {
+    localStorage.setItem(KEY, JSON.stringify({
+      nodes: Object.fromEntries(nodes.map(n => [n.id, [n.x, n.y]])),
+      edges: edges.map(e => e.a + e.b).join(' ')
+    }));
+  } catch {}
+}
+function load() {
+  try {
+    const g = JSON.parse(localStorage.getItem(KEY));
+    const ok = g && Object.entries(g.nodes).every(([k, p]) => /^[A-Z]$/.test(k) && p.length === 2 && p.every(Number.isFinite)) &&
+      g.edges.split(' ').filter(Boolean).every(s => s.length === 2 && g.nodes[s[0]] && g.nodes[s[1]] && s[0] !== s[1]);
+    if (ok) return g;
+  } catch {}
+  return DEFAULT;
+}
+/* Összefüggő, ritka gráf; az utolsó csúcs mindig nyelő, a többinek van kimenő éle. */
+function randomGraph() {
+  const n = 7 + Math.floor(Math.random() * 3);
+  const ids = [...'ABCDEFGHI'].slice(0, n), sink = ids[n - 1];
+  const rnd = k => Math.floor(Math.random() * k);
+  const pos = ids.map((_, i) => {
+    const ang = 2 * Math.PI * i / n + Math.random() * .3, r = i % 2 ? .40 : .30;
+    return [.5 + r * 1.05 * Math.cos(ang), .5 + r * Math.sin(ang)];
+  });
+  const set = new Set();
+  const add = (a, b) => { if (a !== b && a !== sink) set.add(a + b); };
+  for (let i = 1; i < n; i++) {
+    const j = rnd(i);
+    if (i === n - 1 || Math.random() < .5) add(ids[j], ids[i]); else add(ids[i], ids[j]);
+  }
+  for (const a of ids.slice(0, -1)) {
+    while (![...set].some(s => s[0] === a)) add(a, ids[rnd(n - 1)]);
+  }
+  while (set.size < Math.round(1.7 * n)) add(ids[rnd(n - 1)], ids[rnd(n)]);
+  return { nodes: Object.fromEntries(ids.map((id, i) => [id, pos[i]])), edges: [...set].join(' ') };
+}
+
+/* ---------- Rajzolás ---------- */
+function shown(n) {      // a csúcsban éppen látható érték
+  if (!anim || anim.kind !== 'move') return n.v;
+  const out = outdeg(n.id) ? n.v : 0;
+  const inn = edges.filter(e => e.b === n.id).reduce((s, e) => s + flow(e), 0);
+  return n.v - out * clamp(anim.t / .2, 0, 1) + inn * clamp((anim.t - .8) / .2, 0, 1);
+}
+const radius = v => S * Math.min(24 + 13 * Math.sqrt(v), 68);
+
+function curve(p, q, rp, rq, bend) {
+  const dx = q.x - p.x, dy = q.y - p.y, d = Math.hypot(dx, dy) || 1;
+  const c = { x: (p.x + q.x) / 2 - dy * bend, y: (p.y + q.y) / 2 + dx * bend };
+  const trim = (o, r) => {
+    const l = Math.hypot(c.x - o.x, c.y - o.y) || 1, k = Math.min(r, d * .45) / l;
+    return { x: o.x + (c.x - o.x) * k, y: o.y + (c.y - o.y) * k };
+  };
+  return { s: trim(p, rp + 2), c, e: trim(q, rq + 4) };
+}
+const at = ({ s, c, e }, t) => ({
+  x: (1 - t) ** 2 * s.x + 2 * t * (1 - t) * c.x + t * t * e.x,
+  y: (1 - t) ** 2 * s.y + 2 * t * (1 - t) * c.y + t * t * e.y
+});
+function arrow({ c, e }) {
+  const a = Math.atan2(e.y - c.y, e.x - c.x), L = 12 * Math.max(S, .8);
+  const pt = d => `${e.x - L * Math.cos(a + d)} ${e.y - L * Math.sin(a + d)}`;
+  return `M${pt(.42)}L${e.x} ${e.y}L${pt(-.42)}`;
+}
+function tag(p, text, opacity = 1) {
+  const f = Math.max(12, 14 * S), w = text.length * f * .6 + 10, h = f + 8;
+  return `<g class="tag" opacity="${opacity}" transform="translate(${p.x} ${p.y})">
+    <rect x="${-w / 2}" y="${-h / 2}" width="${w}" height="${h}" rx="${h / 2}"/>
+    <text y="${f * .35}" font-size="${f}">${text}</text></g>`;
+}
+function draw() {
+  const P = {};
+  for (const n of nodes) {
+    const v = shown(n), r = radius(v);
+    P[n.id] = { x: n.x * W, y: n.y * H, r, v };
+  }
+  let wires = '', tags = '', circles = '';
+  for (const e of edges) {
+    const p = P[e.a], q = P[e.b], f = phase ? flow(e) : 0;
+    const k = curve(p, q, p.r, q.r, hasEdge(e.b, e.a) ? .16 : 0);
+    const d = `M${k.s.x} ${k.s.y}Q${k.c.x} ${k.c.y} ${k.e.x} ${k.e.y}`;
+    wires += `<g class="edge ${phase && f > EPS ? 'on' : ''}" data-edge="${e.a}${e.b}">
+      <path class="wire" stroke-width="${2 + (phase ? Math.min(5, 5 * f) : 0)}" d="${d}"/>
+      <path class="wire" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" d="${arrow(k)}"/>
+      <path class="hit" d="${d}"/></g>`;
+    if (phase) {
+      let t = .42, o = 1;
+      if (anim?.kind === 'show') o = clamp(anim.t * anim.dur / 250, 0, 1);
+      if (anim?.kind === 'move') {
+        const u = clamp((anim.t - .1) / .75, 0, 1);
+        t = .42 + .58 * u * u * (3 - 2 * u);
+        o = clamp((1 - anim.t) / .15, 0, 1);
+      }
+      tags += tag(at(k, t), fmt(f), o);
+    }
+  }
+  for (const n of nodes) {
+    const p = P[n.id], sink = !outdeg(n.id);
+    circles += `<g class="node ${from === n.id ? 'sel' : ''}" data-node="${n.id}" transform="translate(${p.x} ${p.y})">
+      <circle r="${p.r}"/>${sink ? `<circle class="ring" style="fill:none" r="${p.r + 5}"/><text class="sinklabel" style="fill:var(--muted)" y="${p.r + 20}">nyelő</text>` : ''}
+      <text y="${-5 * S}" font-size="${Math.max(11, 13 * S)}">${n.id}</text>
+      <text y="${13 * S}" font-size="${Math.max(12, 16 * S)}" font-weight="700">${fmt(p.v)}</text></g>`;
+  }
+  let preview = '';
+  if (tool === 'edge' && from && pointer) {
+    const p = P[from];
+    preview = `<path class="wire" stroke-width="2" stroke-dasharray="6 5" d="M${p.x} ${p.y}L${pointer.x} ${pointer.y}"/>`;
+  }
+  svg.innerHTML = wires + preview + circles + tags;
+  drawPanel(P);
+}
+function drawPanel(P) {
+  const box = $('bars');
+  const order = [...nodes].sort((a, b) => b.v - a.v || (a.id < b.id ? -1 : 1));
+  const max = Math.max(1, ...order.map(n => P[n.id].v));
+  for (const el of [...box.children]) if (!node(el.dataset.id)) el.remove();
+  order.forEach((n, i) => {
+    let el = box.querySelector(`[data-id="${n.id}"]`);
+    if (!el) {
+      el = document.createElement('div');
+      el.className = 'bar';
+      el.dataset.id = n.id;
+      el.innerHTML = `<b>${n.id}</b><div><i></i></div><span></span>`;
+      box.append(el);
+    }
+    el.style.transform = `translateY(${i * 28}px)`;
+    el.querySelector('i').style.width = 100 * P[n.id].v / max + '%';
+    el.querySelector('span').textContent = fmt(P[n.id].v);
+  });
+  box.style.height = nodes.length * 28 + 'px';
+  $('count').textContent = steps;
+  $('sum').textContent = fmt(nodes.reduce((s, n) => s + n.v, 0));
+  const playing = remaining > 2;
+  $('next').textContent = phase ? '2. ütem: átadás' : '1. ütem: szétosztás';
+  $('next').disabled = !!anim || playing || !edges.length;
+  $('full').disabled = !!anim || playing || !edges.length;
+  $('back').disabled = !!anim || playing || (!phase && !history.length);
+  $('play').textContent = playing ? 'Megállítás' : 'Lejátszás';
+  $('play').disabled = !edges.length;
+  for (const b of document.querySelectorAll('[data-tool]')) if (b !== svg) b.setAttribute('aria-pressed', b.dataset.tool === tool);
+  svg.dataset.tool = tool;
+}
+
+/* ---------- Üzenetsor ---------- */
+const HINT = {
+  node: 'Kattints egy üres helyre: oda kerül az új csúcs, 1 értékkel.',
+  edge: 'Húzz nyilat az egyik csúcsból a másikba, vagy kattints rájuk egymás után.',
+  del: 'Kattints a törlendő csúcsra vagy élre.'
+};
+function say(text) {
+  if (!text) {
+    const sinks = nodes.filter(n => !outdeg(n.id)).map(n => n.id);
+    if (phase && anim?.kind === 'move') text = 'Az értékek átvándorolnak: az induló csúcsból levonjuk, az érkezőhöz hozzáadjuk.';
+    else if (phase) text = 'Az éleken látszik, mennyi fog átmenni: a csúcs értéke osztva a kimenő élei számával.';
+    else if (tool !== 'move') text = HINT[tool];
+    else if (sinks.length) text = `Nyelő (nincs kimenő éle): ${sinks.join(", ")}. Ami ide bekerül, az itt is marad.`;
+    else text = 'Minden csúcsból vezet ki él, így az érték folyamatosan körbejár.';
+  }
+  if ($('msg').textContent !== text) $('msg').textContent = text;
+}
+
+/* ---------- Szerkesztés ---------- */
+const pos = ev => {
+  const r = svg.getBoundingClientRect();
+  return { x: ev.clientX - r.left, y: ev.clientY - r.top };
+};
+const nodeAt = p => {
+  const near = nodes.map(n => ({ n, d: Math.hypot(n.x * W - p.x, n.y * H - p.y) - radius(n.v) })).sort((a, b) => a.d - b.d)[0];
+  return near && near.d <= 4 ? near.n : null;
+};
+const place = (n, p) => {
+  const m = 34 * S;
+  n.x = clamp(p.x, m, W - m) / W;
+  n.y = clamp(p.y, m, H - m) / H;
+};
+function addEdge(a, b) {
+  if (hasEdge(a, b)) return say(`${a} → ${b} már létezik.`);
+  settle();
+  edges.push({ a, b });
+  edited(`Új él: ${a} → ${b}.`);
+}
+svg.addEventListener('pointerdown', ev => {
+  if (ev.button) return;
+  const p = pos(ev), n = nodeAt(p);
+  if (tool === 'move' && n) {
+    drag = { n, dx: n.x * W - p.x, dy: n.y * H - p.y };
+    svg.setPointerCapture(ev.pointerId);
+  } else if (tool === 'node') {
+    if (n) return say('Itt már van csúcs, válassz üres helyet.');
+    const id = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].find(c => !node(c));
+    if (!id) return say('Legfeljebb 26 csúcs lehet.');
+    settle();
+    const m = { id, v: 1 };
+    place(m, p);
+    nodes.push(m);
+    edited(`Új csúcs: ${id}. Az „Új él” eszközzel kötheted be.`);
+  } else if (tool === 'edge') {
+    svg.setPointerCapture(ev.pointerId);
+    if (from && n && n.id !== from) { const a = from; from = null; addEdge(a, n.id); }
+    else from = n && n.id !== from ? n.id : null;
+    pointer = p;
+    draw();
+  } else if (tool === 'del') {
+    const key = ev.target.closest('[data-edge]')?.dataset.edge;
+    if (n) {
+      settle();
+      nodes = nodes.filter(m => m !== n);
+      edges = edges.filter(e => e.a !== n.id && e.b !== n.id);
+      edited(`${n.id} törölve az éleivel együtt.`);
+    } else if (key) {
+      settle();
+      edges = edges.filter(e => e.a + e.b !== key);
+      edited(`Törölt él: ${key[0]} → ${key[1]}.`);
+    }
+  }
+});
+svg.addEventListener('pointermove', ev => {
+  const p = pos(ev);
+  if (drag) { place(drag.n, { x: p.x + drag.dx, y: p.y + drag.dy }); draw(); }
+  else if (tool === 'edge' && from) { pointer = p; draw(); }
+});
+svg.addEventListener('pointerup', ev => {
+  if (drag) { drag = null; save(); }
+  else if (tool === 'edge' && from) {
+    const n = nodeAt(pos(ev));
+    if (n && n.id !== from) { const a = from; from = null; addEdge(a, n.id); }
+    else if (!n) from = null;
+    draw();
+  }
+});
+svg.addEventListener('pointercancel', () => { drag = null; from = null; draw(); });
+
+/* ---------- Gombok ---------- */
+for (const b of document.querySelectorAll('button[data-tool]')) b.onclick = () => {
+  tool = b.dataset.tool;
+  from = pointer = null;
+  say();
+  draw();
+};
+$('next').onclick = () => run(1);
+$('full').onclick = () => run(phase ? 1 : 2);
+$('play').onclick = () => {
+  if (remaining > 2) { remaining = anim ? 1 : 0; draw(); }
+  else if (anim) { remaining = Infinity; draw(); }
+  else run(Infinity);
+};
+$('back').onclick = () => {
+  if (phase) phase = 0;
+  else {
+    const v = history.pop();
+    nodes.forEach((n, i) => n.v = v[i]);
+    steps--;
+  }
+  say();
+  draw();
+};
+$('reset').onclick = () => {
+  settle();
+  nodes.forEach(n => n.v = 1);
+  steps = 0;
+  edited();
+};
+$('random').onclick = () => setGraph(randomGraph());
+$('default').onclick = () => setGraph(DEFAULT);
+addEventListener('keydown', ev => {
+  if (ev.key === 'Escape') { from = null; draw(); }
+  if (ev.key === ' ' && !ev.target.closest('button, input')) {
+    ev.preventDefault();
+    if (!ev.repeat && !$('next').disabled) run(1);
+  }
+});
+
+new ResizeObserver(() => {
+  const r = svg.getBoundingClientRect();
+  if (!r.width) return;
+  W = r.width; H = r.height;
+  S = clamp(Math.min(W / 640, H / 480), .68, 1.15);
+  draw();
+}).observe(svg);
+setGraph(load());
+</script>
+</body>
+</html>
