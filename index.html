@@ -17,11 +17,15 @@
   }
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.45 system-ui, sans-serif;
   min-height: 100vh; display: flex; flex-direction: column; }
 header { padding: 16px 20px 10px; }
 h1 { margin: 0; font-size: 1.5rem; line-height: 1.2; }
 header p { margin: 4px 0 0; color: var(--muted); max-width: 75ch; }
+.tabs { display: flex; gap: 4px; margin-top: 12px; border-bottom: 1px solid var(--line); }
+.tabs button { border: 0; border-bottom: 3px solid transparent; border-radius: 0; color: var(--muted); font-size: 1rem; }
+.tabs button[aria-selected=true] { color: var(--ink); border-bottom-color: var(--flow); font-weight: 650; }
 main { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; padding: 6px 20px 20px; }
 .stage { display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
 .tools { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px; border-bottom: 1px solid var(--line); }
@@ -43,9 +47,13 @@ button[aria-pressed=true] { background: var(--ink); color: var(--panel); border-
 aside { display: flex; flex-direction: column; gap: 16px; }
 .controls { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 #next { grid-column: 1 / -1; min-height: 60px; font-size: 1.08rem; font-weight: 650; background: var(--flow); color: var(--flow-ink); border-color: var(--flow); }
+.jump { grid-column: 1 / -1; display: flex; gap: 10px; align-items: flex-start; cursor: pointer; padding: 4px 0; }
+.jump input { width: 20px; height: 20px; margin: 2px 0 0; flex: none; accent-color: var(--flow); }
+.jump small { display: block; color: var(--muted); font-size: .85rem; }
+#ten { grid-column: 1 / -1; border-color: var(--flow); font-weight: 650; }
 .speed { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: .92rem; }
 .speed input { flex: 1; accent-color: var(--node); min-width: 0; }
-.stats { display: flex; justify-content: space-between; border-block: 1px solid var(--line); padding: 8px 0; font-variant-numeric: tabular-nums; }
+.stats { display: flex; flex-wrap: wrap; gap: 2px 16px; justify-content: space-between; border-block: 1px solid var(--line); padding: 8px 0; font-variant-numeric: tabular-nums; }
 h2 { font-size: 1rem; margin: 0 0 6px; }
 #bars { position: relative; }
 .bar { position: absolute; left: 0; right: 0; height: 26px; display: grid; grid-template-columns: 20px 1fr 54px; align-items: center; gap: 8px;
@@ -55,6 +63,7 @@ h2 { font-size: 1rem; margin: 0 0 6px; }
 .bar span { text-align: right; }
 .wire { fill: none; stroke: var(--edge); }
 .edge.on .wire { stroke: var(--flow); }
+.edge.jumping .wire:first-child { stroke-dasharray: 9 7; }
 .hit { fill: none; stroke: transparent; stroke-width: 18; }
 .node circle { fill: var(--node); }
 .node .ring { fill: none; stroke: var(--node); stroke-width: 2; stroke-dasharray: 5 4; }
@@ -75,9 +84,13 @@ h2 { font-size: 1rem; margin: 0 0 6px; }
 <body>
 <header>
   <h1>PageRank lépésről lépésre</h1>
-  <p>Minden csúcs 1-ről indul. Egy lépésben mindegyik egyenlően szétosztja az értékét a belőle kimenő éleken.</p>
+  <p id="intro"></p>
+  <div class="tabs" role="tablist" aria-label="Példák">
+    <button role="tab" id="tab0" aria-controls="panel">Nyelővel</button>
+    <button role="tab" id="tab1" aria-controls="panel">Nyelő nélkül</button>
+  </div>
 </header>
-<main>
+<main id="panel" role="tabpanel">
   <section class="stage" aria-label="Gráf">
     <div class="tools" role="group" aria-label="Szerkesztés">
       <button data-tool="move">Mozgatás</button>
@@ -94,13 +107,16 @@ h2 { font-size: 1rem; margin: 0 0 6px; }
   <aside>
     <div class="controls">
       <button id="next"></button>
+      <button id="ten">10 lépés egyszerre</button>
       <button id="full">Teljes lépés</button>
       <button id="play">Lejátszás</button>
       <button id="back">Előző lépés</button>
       <button id="reset">Újra 1-ről</button>
+      <label class="jump" id="jumpbox"><input id="jump" type="checkbox"><span>Véletlen ugrás a nyelőből
+        <small>A felhasználó itt nem tud továbbkattintani, ezért máshol kezd böngészni: a nyelő teljes súlya egy véletlen másik csúcsra kerül.</small></span></label>
       <label class="speed">Sebesség <input id="speed" type="range" min="-1" max="2" step="0.25" value="0"></label>
     </div>
-    <div class="stats"><span>Lépések: <b id="count">0</b></span><span>Összeg: <b id="sum"></b></span></div>
+    <div class="stats"><span>Lépések: <b id="count">0</b></span><span>Összeg: <b id="sum"></b></span><span>Legnagyobb változás az utolsó lépésben: <b id="change"></b></span></div>
     <div><h2>Rangsor</h2><div id="bars"></div></div>
   </aside>
 </main>
@@ -111,33 +127,53 @@ const svg = $('svg');
 const KEY = 'pagerank-demo';
 const EPS = 5e-4;
 
-const DEFAULT = {
-  nodes: { A: [.12, .30], B: [.40, .13], C: [.37, .50], D: [.65, .34], E: [.14, .80], F: [.55, .85], G: [.87, .66], H: [.89, .15] },
-  edges: 'AB AC BC BD CA CE DC DG DH EA EF FC FG GD'
-};
+const POS = { A: [.12, .30], B: [.40, .13], C: [.37, .50], D: [.65, .34], E: [.14, .80], F: [.55, .85], G: [.87, .66], H: [.89, .15] };
+const TABS = [
+  {
+    key: KEY, sink: true,
+    graph: { nodes: POS, edges: 'AB AC BC BD CA CE DC DG DH EA EF FC FG GD' },
+    intro: 'Minden csúcs 1-ről indul. Egy lépésben mindegyik egyenlően szétosztja az értékét a belőle kimenő éleken.'
+  },
+  {
+    key: KEY + '-2', sink: false,
+    graph: { nodes: POS, edges: 'AB AC BC BD CA CE DC DG DH EA EF FC FG GD HB HG' },
+    intro: 'Itt minden csúcsból vezet ki él, így semmi nem ragad be. Lépj egyszerre tízet, és figyeld, hová állnak be az értékek.'
+  }
+];
+let tab = 0;
+const saved = [];          // a háttérben lévő fül állapota
 
 let nodes, edges;          // nodes: {id, x, y, v} (x, y a vászon arányában), edges: {a, b}
 let phase = 0;             // 0: nyugalom, 1: az éleken látszik, mennyi fog átmenni
+let moves = [];            // az 1. ütemben kiosztott mozgások: {a, b, f, jump}
 let steps = 0, history = [];
-let anim = null;           // {kind: 'show' | 'move', t, last, dur}
+let anim = null;           // {kind: 'show' | 'move' | 'skip', t, last, dur}
 let remaining = 0;         // hány ütem van még hátra az automatikus futásból
 let tool = 'move', from = null, drag = null, pointer = null;
 let W = 800, H = 560, S = 1;
 
 const node = id => nodes.find(n => n.id === id);
 const outdeg = id => edges.filter(e => e.a === id).length;
-const flow = e => node(e.a).v / outdeg(e.a);
 const hasEdge = (a, b) => edges.some(e => e.a === a && e.b === b);
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const fmt = x => x > 0 && x < EPS ? '≈0' : String(+x.toFixed(3)).replace('.', ',');
 
 /* ---------- Az algoritmus: egy lépés ---------- */
+function share() {
+  const list = edges.map(e => ({ a: e.a, b: e.b, f: node(e.a).v / outdeg(e.a) }));
+  if (tab === 0 && $('jump').checked && nodes.length > 1) {
+    for (const n of nodes.filter(n => !outdeg(n.id))) {
+      const others = nodes.filter(m => m !== n);
+      list.push({ a: n.id, b: others[Math.floor(Math.random() * others.length)].id, f: n.v, jump: true });
+    }
+  }
+  return list;
+}
 function nextValues() {
   const v = Object.fromEntries(nodes.map(n => [n.id, n.v]));
-  for (const e of edges) {
-    const f = flow(e);
-    v[e.a] -= f;
-    v[e.b] += f;
+  for (const m of moves) {
+    v[m.a] -= m.f;
+    v[m.b] += m.f;
   }
   for (const id in v) if (Math.abs(v[id]) < 1e-12) v[id] = 0;
   return v;
@@ -145,12 +181,15 @@ function nextValues() {
 
 function commitMove() {
   const v = nextValues();
-  const change = Math.max(...nodes.map(n => Math.abs(v[n.id] - n.v)));
   history.push(nodes.map(n => n.v));
   nodes.forEach(n => n.v = v[n.id]);
   steps++;
   phase = 0;
-  if (change < EPS && remaining > 2) {
+  moves = [];
+}
+const lastChange = () => history.length ? Math.max(...nodes.map((n, i) => Math.abs(n.v - history.at(-1)[i]))) : null;
+function afterMove() {
+  if (lastChange() < EPS && remaining > 2) {
     remaining = 0;
     say('Az értékek már nem változnak érdemben, a lejátszás megállt.');
     return;
@@ -163,6 +202,7 @@ function startPhase() {
   if (anim || !edges.length) { remaining = anim ? remaining : 0; return; }
   if (phase === 0) {
     phase = 1;
+    moves = share();
     anim = { kind: 'show', dur: remaining > 1 ? 1100 : 250 };
   } else {
     anim = { kind: 'move', dur: 1500 };
@@ -182,22 +222,66 @@ function tick(now) {
 function finish() {
   const kind = anim.kind;
   anim = null;
-  if (kind === 'move') commitMove();
+  if (kind === 'move') { commitMove(); afterMove(); }
   remaining = Math.max(0, remaining - 1);
   if (remaining) startPhase();
 }
 function run(n) { remaining = n; startPhase(); draw(); }
+/* Több lépés egyszerre: csak a végeredményt animálja. */
+function skip(n) {
+  if (anim || !edges.length) return;
+  const start = Object.fromEntries(nodes.map(n => [n.id, n.v]));
+  for (let i = 0; i < n; i++) {
+    if (!phase) moves = share();
+    commitMove();
+  }
+  remaining = 1;
+  anim = { kind: 'skip', start, dur: 700, t: 0, last: performance.now() };
+  say(lastChange() < EPS ? 'Az értékek már nem változnak érdemben: a folyamat beállt.' : undefined);
+  requestAnimationFrame(tick);
+  draw();
+}
+function cancelPhase() {
+  phase = 0;
+  moves = [];
+}
 /* Minden futó dolgot lezár, hogy a gráf biztonságosan módosítható legyen. */
 function settle() {
   remaining = 0;
   if (anim) finish();
 }
 function edited(text) {
-  phase = 0;
+  cancelPhase();
   history = [];
   save();
   say(text);
   draw();
+}
+
+/* ---------- Fülek ---------- */
+function openTab(i) {
+  if (nodes) {
+    settle();
+    saved[tab] = { nodes, edges, phase, moves, steps, history };
+  }
+  tab = i;
+  from = pointer = drag = null;
+  tool = 'move';
+  $('bars').replaceChildren();
+  if (saved[i]) {
+    ({ nodes, edges, phase, moves, steps, history } = saved[i]);
+    say();
+    draw();
+  } else setGraph(load());
+  $('intro').textContent = TABS[i].intro;
+  $('ten').hidden = i === 0;
+  $('jumpbox').hidden = i !== 0;
+  TABS.forEach((_, j) => {
+    $('tab' + j).setAttribute('aria-selected', i === j);
+    $('tab' + j).tabIndex = i === j ? 0 : -1;
+  });
+  $('panel').setAttribute('aria-labelledby', 'tab' + i);
+  window.history.replaceState(null, '', i ? '#nyelo-nelkul' : location.pathname + location.search);
 }
 
 /* ---------- Gráf ---------- */
@@ -211,7 +295,7 @@ function setGraph(g) {
 }
 function save() {
   try {
-    localStorage.setItem(KEY, JSON.stringify({
+    localStorage.setItem(TABS[tab].key, JSON.stringify({
       nodes: Object.fromEntries(nodes.map(n => [n.id, [n.x, n.y]])),
       edges: edges.map(e => e.a + e.b).join(' ')
     }));
@@ -219,17 +303,35 @@ function save() {
 }
 function load() {
   try {
-    const g = JSON.parse(localStorage.getItem(KEY));
+    const g = JSON.parse(localStorage.getItem(TABS[tab].key));
     const ok = g && Object.entries(g.nodes).every(([k, p]) => /^[A-Z]$/.test(k) && p.length === 2 && p.every(Number.isFinite)) &&
       g.edges.split(' ').filter(Boolean).every(s => s.length === 2 && g.nodes[s[0]] && g.nodes[s[1]] && s[0] !== s[1]);
     if (ok) return g;
   } catch {}
-  return DEFAULT;
+  return TABS[tab].graph;
 }
-/* Összefüggő, ritka gráf; az utolsó csúcs mindig nyelő, a többinek van kimenő éle. */
+/* Az 1. fülön összefüggő, és az utolsó csúcs az egyetlen nyelő.
+   A 2. fülön erősen összefüggő (végigmegy rajta egy kör), és a folyamat biztosan beáll. */
 function randomGraph() {
+  for (;;) {
+    const g = randomTry(TABS[tab].sink);
+    if (TABS[tab].sink || converges(g)) return g;
+  }
+}
+function converges(g) {
+  const ids = Object.keys(g.nodes), es = g.edges.split(' ');
+  let v = Object.fromEntries(ids.map(id => [id, 1])), change = 1;
+  for (let i = 0; i < 100; i++) {
+    const w = Object.fromEntries(ids.map(id => [id, 0]));
+    for (const e of es) w[e[1]] += v[e[0]] / es.filter(o => o[0] === e[0]).length;
+    change = Math.max(...ids.map(id => Math.abs(w[id] - v[id])));
+    v = w;
+  }
+  return change < EPS;
+}
+function randomTry(withSink) {
   const n = 7 + Math.floor(Math.random() * 3);
-  const ids = [...'ABCDEFGHI'].slice(0, n), sink = ids[n - 1];
+  const ids = [...'ABCDEFGHI'].slice(0, n), sink = withSink ? ids[n - 1] : null;
   const rnd = k => Math.floor(Math.random() * k);
   const pos = ids.map((_, i) => {
     const ang = 2 * Math.PI * i / n + Math.random() * .3, r = i % 2 ? .40 : .30;
@@ -237,23 +339,29 @@ function randomGraph() {
   });
   const set = new Set();
   const add = (a, b) => { if (a !== b && a !== sink) set.add(a + b); };
-  for (let i = 1; i < n; i++) {
+  if (!withSink) {
+    const order = [...ids];
+    for (let i = n - 1; i > 0; i--) { const j = rnd(i + 1); [order[i], order[j]] = [order[j], order[i]]; }
+    order.forEach((id, i) => add(id, order[(i + 1) % n]));
+  } else for (let i = 1; i < n; i++) {
     const j = rnd(i);
     if (i === n - 1 || Math.random() < .5) add(ids[j], ids[i]); else add(ids[i], ids[j]);
   }
-  for (const a of ids.slice(0, -1)) {
+  for (const a of ids.filter(id => id !== sink)) {
     while (![...set].some(s => s[0] === a)) add(a, ids[rnd(n - 1)]);
   }
-  while (set.size < Math.round(1.7 * n)) add(ids[rnd(n - 1)], ids[rnd(n)]);
+  while (set.size < Math.round(1.7 * n)) add(ids[rnd(n)], ids[rnd(n)]);
   return { nodes: Object.fromEntries(ids.map((id, i) => [id, pos[i]])), edges: [...set].join(' ') };
 }
 
 /* ---------- Rajzolás ---------- */
 function shown(n) {      // a csúcsban éppen látható érték
-  if (!anim || anim.kind !== 'move') return n.v;
-  const out = outdeg(n.id) ? n.v : 0;
-  const inn = edges.filter(e => e.b === n.id).reduce((s, e) => s + flow(e), 0);
-  return n.v - out * clamp(anim.t / .2, 0, 1) + inn * clamp((anim.t - .8) / .2, 0, 1);
+  if (anim?.kind === 'skip') return anim.start[n.id] + (n.v - anim.start[n.id]) * anim.t * (2 - anim.t);
+  if (anim?.kind !== 'move') return n.v;
+  const total = key => moves.reduce((s, m) => m[key] === n.id ? s + m.f : s, 0);
+  const out = total('a'), inn = total('b');
+  // a kerekítési hiba miatt parányi negatív érték is kijöhetne
+  return Math.max(0, n.v - out * clamp(anim.t / .2, 0, 1) + inn * clamp((anim.t - .8) / .2, 0, 1));
 }
 const radius = v => S * Math.min(24 + 13 * Math.sqrt(v), 68);
 
@@ -288,11 +396,11 @@ function draw() {
     P[n.id] = { x: n.x * W, y: n.y * H, r, v };
   }
   let wires = '', tags = '', circles = '';
-  for (const e of edges) {
-    const p = P[e.a], q = P[e.b], f = phase ? flow(e) : 0;
-    const k = curve(p, q, p.r, q.r, hasEdge(e.b, e.a) ? .16 : 0);
+  for (const e of phase ? moves : edges) {
+    const p = P[e.a], q = P[e.b], f = phase ? e.f : 0;
+    const k = curve(p, q, p.r, q.r, e.jump ? .24 : hasEdge(e.b, e.a) ? .16 : 0);
     const d = `M${k.s.x} ${k.s.y}Q${k.c.x} ${k.c.y} ${k.e.x} ${k.e.y}`;
-    wires += `<g class="edge ${phase && f > EPS ? 'on' : ''}" data-edge="${e.a}${e.b}">
+    wires += `<g class="edge ${phase && f > EPS ? 'on' : ''} ${e.jump ? 'jumping' : ''}" ${e.jump ? '' : `data-edge="${e.a}${e.b}"`}>
       <path class="wire" stroke-width="${2 + (phase ? Math.min(5, 5 * f) : 0)}" d="${d}"/>
       <path class="wire" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" d="${arrow(k)}"/>
       <path class="hit" d="${d}"/></g>`;
@@ -343,7 +451,10 @@ function drawPanel(P) {
   box.style.height = nodes.length * 28 + 'px';
   $('count').textContent = steps;
   $('sum').textContent = fmt(nodes.reduce((s, n) => s + n.v, 0));
+  const change = lastChange();
+  $('change').textContent = change === null ? '–' : fmt(change);
   const playing = remaining > 2;
+  $('ten').disabled = !!anim || playing || !edges.length;
   $('next').textContent = phase ? '2. ütem: átadás' : '1. ütem: szétosztás';
   $('next').disabled = !!anim || playing || !edges.length;
   $('full').disabled = !!anim || playing || !edges.length;
@@ -364,8 +475,13 @@ function say(text) {
   if (!text) {
     const sinks = nodes.filter(n => !outdeg(n.id)).map(n => n.id);
     if (phase && anim?.kind === 'move') text = 'Az értékek átvándorolnak: az induló csúcsból levonjuk, az érkezőhöz hozzáadjuk.';
-    else if (phase) text = 'Az éleken látszik, mennyi fog átmenni: a csúcs értéke osztva a kimenő élei számával.';
+    else if (phase) {
+      text = 'Az éleken látszik, mennyi fog átmenni: a csúcs értéke osztva a kimenő élei számával.';
+      const jumps = moves.filter(m => m.jump).map(m => `${m.a} → ${m.b}`);
+      if (jumps.length) text += ` Véletlen ugrás (szaggatott): ${jumps.join(', ')}.`;
+    }
     else if (tool !== 'move') text = HINT[tool];
+    else if (sinks.length && tab === 0 && $('jump').checked) text = `Nyelő (nincs kimenő éle): ${sinks.join(', ')}. A teljes súlya minden lépésben egy véletlen másik csúcsra ugrik.`;
     else if (sinks.length) text = `Nyelő (nincs kimenő éle): ${sinks.join(", ")}. Ami ide bekerül, az itt is marad.`;
     else text = 'Minden csúcsból vezet ki él, így az érték folyamatosan körbejár.';
   }
@@ -458,7 +574,7 @@ $('play').onclick = () => {
   else run(Infinity);
 };
 $('back').onclick = () => {
-  if (phase) phase = 0;
+  if (phase) cancelPhase();
   else {
     const v = history.pop();
     nodes.forEach((n, i) => n.v = v[i]);
@@ -474,7 +590,21 @@ $('reset').onclick = () => {
   edited();
 };
 $('random').onclick = () => setGraph(randomGraph());
-$('default').onclick = () => setGraph(DEFAULT);
+$('default').onclick = () => setGraph(TABS[tab].graph);
+$('ten').onclick = () => skip(10);
+$('jump').onchange = () => {
+  if (phase && !anim) cancelPhase();   // a már kiírt szétosztás még a régi szabály szerint készült
+  if (!anim) say();
+  draw();
+};
+TABS.forEach((_, i) => {
+  $('tab' + i).onclick = () => { if (i !== tab) openTab(i); };
+  $('tab' + i).onkeydown = ev => {
+    if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight') return;
+    openTab(1 - tab);
+    $('tab' + tab).focus();
+  };
+});
 addEventListener('keydown', ev => {
   if (ev.key === 'Escape') { from = null; draw(); }
   if (ev.key === ' ' && !ev.target.closest('button, input')) {
@@ -490,7 +620,8 @@ new ResizeObserver(() => {
   S = clamp(Math.min(W / 640, H / 480), .68, 1.15);
   draw();
 }).observe(svg);
-setGraph(load());
+$('jump').checked = false;
+openTab(location.hash === '#nyelo-nelkul' ? 1 : 0);
 </script>
 </body>
 </html>
