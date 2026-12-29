@@ -194,8 +194,8 @@ const TABS = [
   {
     // nincs key: a meccsek adottak, ezért ezt a gráfot nem mentjük
     teams: PL_TEAMS,
-    graph: { nodes: PL_NODES, edges: PL_EDGES },
-    intro: 'A 2026/27-es szezon 170 meccse december 27-ig. Az él a vesztestől a győztes felé mutat, döntetlennél mindkét irányba. A csapatok a tabella sorrendjében állnak körben, felülről indulva. Forrás: football-data.co.uk'
+    graph: { nodes: PL_NODES, edges: PL_EDGES, win: 3 },
+    intro: 'A 2026/27-es szezon 170 meccse december 27-ig. A vesztestől 3 él megy a győzteshez (egy vastag nyílként rajzolva), döntetlennél 1-1 él mindkét irányba. A csapatok a tabella sorrendjében állnak körben, felülről indulva. Forrás: football-data.co.uk'
   }
 ];
 const HASH = ['', '#nyelo-nelkul', '#premier-league'];
@@ -203,7 +203,7 @@ const team = id => TABS[tab].teams?.[id.charCodeAt(0) - 65];
 let tab = 0;
 const saved = [];          // a háttérben lévő fül állapota
 
-let nodes, edges;          // nodes: {id, x, y, v} (x, y a vászon arányában), edges: {a, b}
+let nodes, edges;          // nodes: {id, x, y, v} (x, y a vászon arányában), edges: {a, b, w} (w: az él súlya)
 let phase = 0;             // 0: nyugalom, 1: az éleken látszik, mennyi fog átmenni
 let moves = [];            // az 1. ütemben kiosztott mozgások: {a, b, f, jump}
 let steps = 0, history = [];
@@ -214,14 +214,14 @@ let picked = null, hovered = null;   // 3. fül: a kiemelt csapat
 let W = 800, H = 560, S = 1;
 
 const node = id => nodes.find(n => n.id === id);
-const outdeg = id => edges.filter(e => e.a === id).length;
+const outdeg = id => edges.reduce((s, e) => e.a === id ? s + e.w : s, 0);   // a kimenő élek összsúlya
 const hasEdge = (a, b) => edges.some(e => e.a === a && e.b === b);
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const fmt = x => x > 0 && x < EPS ? '≈0' : String(+x.toFixed(3)).replace('.', ',');
 
 /* ---------- Az algoritmus: egy lépés ---------- */
 function share() {
-  const list = edges.map(e => ({ a: e.a, b: e.b, f: node(e.a).v / outdeg(e.a) }));
+  const list = edges.map(e => ({ ...e, f: node(e.a).v * e.w / outdeg(e.a) }));
   if (tab === 0 && $('jump').checked && nodes.length > 1) {
     for (const n of nodes.filter(n => !outdeg(n.id))) {
       const others = nodes.filter(m => m !== n);
@@ -352,7 +352,9 @@ function openTab(i) {
 function setGraph(g) {
   settle();
   nodes = Object.entries(g.nodes).map(([id, [x, y]]) => ({ id, x, y, v: 1 }));
-  edges = g.edges.split(' ').filter(Boolean).map(s => ({ a: s[0], b: s[1] }));
+  const list = g.edges.split(' ').filter(Boolean), set = new Set(list);
+  // g.win: ennyi élt ér a győzelem, vagyis az az él, amelynek nincs ellentétes párja
+  edges = list.map(s => ({ a: s[0], b: s[1], w: g.win && !set.has(s[1] + s[0]) ? g.win : 1 }));
   steps = 0;
   from = null;
   edited();
@@ -485,7 +487,7 @@ function draw() {
       wires += `<g class="edge ${kind(e)}">${boldArrow(k, WIDTH[kind(e)] * Math.max(S, .7))}</g>`;
     } else if (pl) {
       wires += `<g class="edge ${phase ? 'on' : ''}" opacity="${phase ? .5 : .4}">
-        <path class="wire" stroke-width="${phase ? 1 + 8 * f : 1}" d="${d}"/>
+        <path class="wire" stroke-width="${phase ? 1 + 8 * f : e.w > 1 ? 1.8 : .8}" d="${d}"/>
         <path class="wire" stroke-width="1" d="${arrow(k, .6)}"/></g>`;
     } else wires += `<g class="edge ${phase && f > EPS ? 'on' : ''} ${e.jump ? 'jumping' : ''}" ${e.jump ? '' : `data-edge="${e.a}${e.b}"`}>
       <path class="wire" stroke-width="${2 + (phase ? Math.min(5, 5 * f) : 0)}" d="${d}"/>
@@ -575,7 +577,7 @@ function say(text) {
     text = `${name}: ${w} győzelem, ${d} döntetlen, ${l} vereség. Tabella: ${nodes.indexOf(node(id)) + 1}. hely, PageRank: ` +
       (history.length ? `${rank}. hely.` : 'még nem indult el.') + ' Zöld: győzelem, narancssárga: döntetlen, piros: vereség.';
   } else if (!text && TABS[tab].teams) {
-    text = phase ? 'Minden csapat egyenlően szétosztja az értékét azok között, akik legyőzték, vagy akikkel döntetlent játszott. Kattints egy csapatra a számokhoz.'
+    text = phase ? 'Minden csapat szétosztja az értékét: aki legyőzte, 3 részt kap, akivel döntetlent játszott, 1 részt. Kattints egy csapatra a számokhoz.'
       : 'Kattints egy csapatra, hogy csak az ő meccsei látsszanak. Az nyer sokat, aki olyanokat győz le, akiket mások ritkán.';
   }
   if (!text) {
@@ -611,7 +613,7 @@ const place = (n, p) => {
 function addEdge(a, b) {
   if (hasEdge(a, b)) return say(`${a} → ${b} már létezik.`);
   settle();
-  edges.push({ a, b });
+  edges.push({ a, b, w: 1 });
   edited(`Új él: ${a} → ${b}.`);
 }
 function pick(id) {
