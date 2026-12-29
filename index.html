@@ -22,22 +22,22 @@ body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.45 syst
   min-height: 100vh; display: flex; flex-direction: column; }
 header { padding: 16px 20px 10px; }
 h1 { margin: 0; font-size: 1.5rem; line-height: 1.2; }
-header p { margin: 4px 0 0; color: var(--muted); max-width: 75ch; }
+header p { margin: 4px 0 0; color: var(--muted); max-width: 120ch; }
 .tabs { display: flex; gap: 4px; margin-top: 12px; border-bottom: 1px solid var(--line); }
 .tabs button { border: 0; border-bottom: 3px solid transparent; border-radius: 0; color: var(--muted); font-size: 1rem; }
 .tabs button[aria-selected=true] { color: var(--ink); border-bottom-color: var(--flow); font-weight: 650; }
 main { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; padding: 6px 20px 20px; }
-.stage { display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.stage { align-self: start; height: calc(100vh - 185px); min-height: 540px; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
 .tools { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px; border-bottom: 1px solid var(--line); }
 .tools .gap { flex: 1; }
-svg { flex: 1; width: 100%; min-height: 460px; display: block; touch-action: none; user-select: none; -webkit-user-select: none; }
+svg { flex: 1; width: 100%; min-height: 0; display: block; touch-action: none; user-select: none; -webkit-user-select: none; }
 svg[data-tool=move] .node { cursor: grab; }
 svg[data-tool=node] { cursor: copy; }
 svg[data-tool=edge] .node { cursor: crosshair; }
 svg[data-tool=del] :is(.node, .hit) { cursor: pointer; }
 svg[data-tool=del] .edge:hover .wire { stroke: var(--flow); }
 svg[data-tool=del] .node:hover circle { fill: var(--flow); }
-#msg { min-height: 2.9em; padding: 8px 12px; border-top: 1px solid var(--line); color: var(--muted); font-size: .92rem; }
+#msg { min-height: 4.2em; padding: 8px 12px; border-top: 1px solid var(--line); color: var(--muted); font-size: .92rem; }
 button { font: inherit; font-size: .92rem; color: var(--ink); background: transparent; border: 1px solid var(--line);
   border-radius: 7px; padding: 8px 12px; min-height: 40px; cursor: pointer; }
 button:hover:not(:disabled) { border-color: var(--ink); }
@@ -61,6 +61,13 @@ h2 { font-size: 1rem; margin: 0 0 6px; }
 .bar b { text-align: center; }
 .bar i { display: block; height: 14px; background: var(--node); border-radius: 0 3px 3px 0; min-width: 1px; }
 .bar span { text-align: right; }
+.pl .bar { grid-template-columns: 34px 1fr 48px 40px; font-size: .92rem; cursor: pointer; }
+.pl .bar b { text-align: left; }
+.pl .bar.sel b { color: var(--flow); }
+.bar em { font-style: normal; color: var(--muted); text-align: right; }
+#plhead { display: grid; grid-template-columns: 1fr 48px 40px; gap: 8px; color: var(--muted); font-size: .8rem; text-align: right; }
+.edge.win .wire { stroke: var(--node); }
+.dot { fill: var(--flow); pointer-events: none; }
 .wire { fill: none; stroke: var(--edge); }
 .edge.on .wire { stroke: var(--flow); }
 .edge.jumping .wire:first-child { stroke-dasharray: 9 7; }
@@ -76,7 +83,8 @@ h2 { font-size: 1rem; margin: 0 0 6px; }
 @media (max-width: 860px) {
   header { padding-inline: 12px; }
   main { grid-template-columns: minmax(0, 1fr); padding-inline: 12px; }
-  svg { min-height: 400px; }
+  .stage { height: auto; min-height: 0; }
+  svg { flex: none; height: 400px; }
 }
 @media (prefers-reduced-motion: reduce) { .bar { transition: none; } }
 </style>
@@ -88,11 +96,12 @@ h2 { font-size: 1rem; margin: 0 0 6px; }
   <div class="tabs" role="tablist" aria-label="Példák">
     <button role="tab" id="tab0" aria-controls="panel">Nyelővel</button>
     <button role="tab" id="tab1" aria-controls="panel">Nyelő nélkül</button>
+    <button role="tab" id="tab2" aria-controls="panel">Premier League</button>
   </div>
 </header>
 <main id="panel" role="tabpanel">
   <section class="stage" aria-label="Gráf">
-    <div class="tools" role="group" aria-label="Szerkesztés">
+    <div class="tools" id="tools" role="group" aria-label="Szerkesztés">
       <button data-tool="move">Mozgatás</button>
       <button data-tool="node">Új csúcs</button>
       <button data-tool="edge">Új él</button>
@@ -117,7 +126,7 @@ h2 { font-size: 1rem; margin: 0 0 6px; }
       <label class="speed">Sebesség <input id="speed" type="range" min="-1" max="2" step="0.25" value="0"></label>
     </div>
     <div class="stats"><span>Lépések: <b id="count">0</b></span><span>Összeg: <b id="sum"></b></span><span>Legnagyobb változás az utolsó lépésben: <b id="change"></b></span></div>
-    <div><h2>Rangsor</h2><div id="bars"></div></div>
+    <div><h2>Rangsor</h2><div id="plhead"><span></span><span>érték</span><span>tabella</span></div><div id="bars"></div></div>
   </aside>
 </main>
 <script>
@@ -128,6 +137,43 @@ const KEY = 'pagerank-demo';
 const EPS = 5e-4;
 
 const POS = { A: [.12, .30], B: [.40, .13], C: [.37, .50], D: [.65, .34], E: [.14, .80], F: [.55, .85], G: [.87, .66], H: [.89, .15] };
+// Premier League 2026/27, 170 meccs, 2026. december 27-ig. Forrás: football-data.co.uk
+// [kód, név, győzelem, döntetlen, vereség], a tabella sorrendjében; az azonosító A, B, C, ...
+const PL_TEAMS = [
+  ['ARS', 'Arsenal', 11, 5, 1],
+  ['MCI', 'Manchester City', 10, 4, 3],
+  ['BHA', 'Brighton', 10, 3, 4],
+  ['LIV', 'Liverpool', 8, 6, 3],
+  ['AVL', 'Aston Villa', 7, 7, 3],
+  ['LEE', 'Leeds', 7, 6, 4],
+  ['BRE', 'Brentford', 6, 8, 3],
+  ['CHE', 'Chelsea', 8, 2, 7],
+  ['HUL', 'Hull', 6, 7, 4],
+  ['NEW', 'Newcastle', 7, 4, 6],
+  ['TOT', 'Tottenham', 6, 5, 6],
+  ['BOU', 'Bournemouth', 6, 5, 6],
+  ['NFO', 'Nottingham Forest', 4, 6, 7],
+  ['EVE', 'Everton', 4, 6, 7],
+  ['SUN', 'Sunderland', 4, 5, 8],
+  ['COV', 'Coventry', 5, 1, 11],
+  ['MUN', 'Manchester United', 3, 5, 9],
+  ['FUL', 'Fulham', 2, 7, 8],
+  ['CRY', 'Crystal Palace', 3, 4, 10],
+  ['IPS', 'Ipswich', 3, 4, 10],
+];
+// vesztes → győztes; döntetlennél mindkét irány
+const PL_EDGES =
+  'PA QI SN OT MF KG EC LB JD DJ RH SB DM MD LN NL PI KJ CH FG GF RO TQ EA TD JL LJ GO OG CF FC RS PB MK ' +
+  'KM IE EI NQ QN HA EM LG GL HI IH ST DR RD KN NK OA PC QB JF HG KE AC TN IJ MP LD FS SF OB RQ QR FA EG ' +
+  'GE LH RT OC QK KQ MS IN NI DB JP NH GD IR TB JE OL SC FQ QF MA PK TM MT BE NA PR HK SJ IG GI CD QL OF ' +
+  'FO QH FL MG OP IT TI BC SK ER RE DA JN PN KF IA RJ JR BM GC SD TL HO QE EQ BR RB EO OE ML HF SP TK JA ' +
+  'AJ CI QD NG HM PF QG TE ET ND DN CJ SI RL OK AB BA TP SH IM MI OD FB NE LC CL GA AG QJ KR RK DH ES SE ' +
+  'LI TF PQ MC CM GB BG NR RN JO KA AK RG TJ DF FD BH HB LA NC OM MO PE QS KI GJ LP PL RF IB KD TC NM OS ' +
+  'SO QA HE FE NO RC TG GT LK ID DI JB PH MQ SA AS';
+const PL_NODES = Object.fromEntries(PL_TEAMS.map((_, i) => {
+  const a = 2 * Math.PI * i / PL_TEAMS.length - Math.PI / 2;
+  return [String.fromCharCode(65 + i), [.5 + .44 * Math.cos(a), .5 + .43 * Math.sin(a)]];
+}));
 const TABS = [
   {
     key: KEY, sink: true,
@@ -138,8 +184,16 @@ const TABS = [
     key: KEY + '-2', sink: false,
     graph: { nodes: POS, edges: 'AB AC BC BD CA CE DC DG DH EA EF FC FG GD HB HG' },
     intro: 'Itt minden csúcsból vezet ki él, így semmi nem ragad be. Lépj egyszerre tízet, és figyeld, hová állnak be az értékek.'
+  },
+  {
+    // nincs key: a meccsek adottak, ezért ezt a gráfot nem mentjük
+    teams: PL_TEAMS,
+    graph: { nodes: PL_NODES, edges: PL_EDGES },
+    intro: 'A 2026/27-es szezon 170 meccse december 27-ig. Az él a vesztestől a győztes felé mutat, döntetlennél mindkét irányba. A csapatok a tabella sorrendjében állnak körben, felülről indulva. Forrás: football-data.co.uk'
   }
 ];
+const HASH = ['', '#nyelo-nelkul', '#premier-league'];
+const team = id => TABS[tab].teams?.[id.charCodeAt(0) - 65];
 let tab = 0;
 const saved = [];          // a háttérben lévő fül állapota
 
@@ -150,6 +204,7 @@ let steps = 0, history = [];
 let anim = null;           // {kind: 'show' | 'move' | 'skip', t, last, dur}
 let remaining = 0;         // hány ütem van még hátra az automatikus futásból
 let tool = 'move', from = null, drag = null, pointer = null;
+let picked = null, hovered = null;   // 3. fül: a kiemelt csapat
 let W = 800, H = 560, S = 1;
 
 const node = id => nodes.find(n => n.id === id);
@@ -265,7 +320,7 @@ function openTab(i) {
     saved[tab] = { nodes, edges, phase, moves, steps, history };
   }
   tab = i;
-  from = pointer = drag = null;
+  from = pointer = drag = picked = hovered = null;
   tool = 'move';
   $('bars').replaceChildren();
   if (saved[i]) {
@@ -276,12 +331,15 @@ function openTab(i) {
   $('intro').textContent = TABS[i].intro;
   $('ten').hidden = i === 0;
   $('jumpbox').hidden = i !== 0;
+  $('tools').hidden = !!TABS[i].teams;
+  $('plhead').hidden = !TABS[i].teams;
+  $('bars').classList.toggle('pl', !!TABS[i].teams);
   TABS.forEach((_, j) => {
     $('tab' + j).setAttribute('aria-selected', i === j);
     $('tab' + j).tabIndex = i === j ? 0 : -1;
   });
   $('panel').setAttribute('aria-labelledby', 'tab' + i);
-  window.history.replaceState(null, '', i ? '#nyelo-nelkul' : location.pathname + location.search);
+  window.history.replaceState(null, '', HASH[i] || location.pathname + location.search);
 }
 
 /* ---------- Gráf ---------- */
@@ -294,6 +352,7 @@ function setGraph(g) {
   edited();
 }
 function save() {
+  if (!TABS[tab].key) return;
   try {
     localStorage.setItem(TABS[tab].key, JSON.stringify({
       nodes: Object.fromEntries(nodes.map(n => [n.id, [n.x, n.y]])),
@@ -302,6 +361,7 @@ function save() {
   } catch {}
 }
 function load() {
+  if (!TABS[tab].key) return TABS[tab].graph;
   try {
     const g = JSON.parse(localStorage.getItem(TABS[tab].key));
     const ok = g && Object.entries(g.nodes).every(([k, p]) => /^[A-Z]$/.test(k) && p.length === 2 && p.every(Number.isFinite)) &&
@@ -363,7 +423,7 @@ function shown(n) {      // a csúcsban éppen látható érték
   // a kerekítési hiba miatt parányi negatív érték is kijöhetne
   return Math.max(0, n.v - out * clamp(anim.t / .2, 0, 1) + inn * clamp((anim.t - .8) / .2, 0, 1));
 }
-const radius = v => S * Math.min(24 + 13 * Math.sqrt(v), 68);
+const radius = v => TABS[tab].teams ? S * clamp(13 + 18 * Math.sqrt(v), 22, 60) : S * Math.min(24 + 13 * Math.sqrt(v), 68);
 
 function curve(p, q, rp, rq, bend) {
   const dx = q.x - p.x, dy = q.y - p.y, d = Math.hypot(dx, dy) || 1;
@@ -378,8 +438,8 @@ const at = ({ s, c, e }, t) => ({
   x: (1 - t) ** 2 * s.x + 2 * t * (1 - t) * c.x + t * t * e.x,
   y: (1 - t) ** 2 * s.y + 2 * t * (1 - t) * c.y + t * t * e.y
 });
-function arrow({ c, e }) {
-  const a = Math.atan2(e.y - c.y, e.x - c.x), L = 12 * Math.max(S, .8);
+function arrow({ c, e }, size = 1) {
+  const a = Math.atan2(e.y - c.y, e.x - c.x), L = 12 * size * Math.max(S, .8);
   const pt = d => `${e.x - L * Math.cos(a + d)} ${e.y - L * Math.sin(a + d)}`;
   return `M${pt(.42)}L${e.x} ${e.y}L${pt(-.42)}`;
 }
@@ -396,31 +456,42 @@ function draw() {
     P[n.id] = { x: n.x * W, y: n.y * H, r, v };
   }
   let wires = '', tags = '', circles = '';
+  const pl = !!TABS[tab].teams, focus = hovered || picked;
   for (const e of phase ? moves : edges) {
+    if (focus && e.a !== focus && e.b !== focus) continue;
     const p = P[e.a], q = P[e.b], f = phase ? e.f : 0;
-    const k = curve(p, q, p.r, q.r, e.jump ? .24 : hasEdge(e.b, e.a) ? .16 : 0);
+    const k = curve(p, q, p.r, q.r, e.jump ? .24 : hasEdge(e.b, e.a) ? (pl ? .07 : .16) : 0);
     const d = `M${k.s.x} ${k.s.y}Q${k.c.x} ${k.c.y} ${k.e.x} ${k.e.y}`;
-    wires += `<g class="edge ${phase && f > EPS ? 'on' : ''} ${e.jump ? 'jumping' : ''}" ${e.jump ? '' : `data-edge="${e.a}${e.b}"`}>
+    const quiet = pl && !focus;
+    if (pl) {
+      wires += `<g class="edge ${phase ? 'on' : e.b === focus ? 'win' : ''}" opacity="${quiet ? (phase ? .5 : .4) : 1}">
+        <path class="wire" stroke-width="${phase ? 1 + 8 * f : quiet ? 1 : 2}" d="${d}"/>
+        <path class="wire" stroke-width="${quiet ? 1 : 2}" d="${arrow(k, quiet ? .6 : .9)}"/></g>`;
+    } else wires += `<g class="edge ${phase && f > EPS ? 'on' : ''} ${e.jump ? 'jumping' : ''}" ${e.jump ? '' : `data-edge="${e.a}${e.b}"`}>
       <path class="wire" stroke-width="${2 + (phase ? Math.min(5, 5 * f) : 0)}" d="${d}"/>
       <path class="wire" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" d="${arrow(k)}"/>
       <path class="hit" d="${d}"/></g>`;
     if (phase) {
-      let t = .42, o = 1;
+      // kiemelt csapatnál a számok az ellenfélhez közel vannak, hogy ne torlódjanak
+      const t0 = pl && focus ? (e.b === focus ? .2 : .62) : .42;
+      let t = t0, o = 1;
       if (anim?.kind === 'show') o = clamp(anim.t * anim.dur / 250, 0, 1);
       if (anim?.kind === 'move') {
         const u = clamp((anim.t - .1) / .75, 0, 1);
-        t = .42 + .58 * u * u * (3 - 2 * u);
+        t = t0 + (1 - t0) * u * u * (3 - 2 * u);
         o = clamp((1 - anim.t) / .15, 0, 1);
       }
-      tags += tag(at(k, t), fmt(f), o);
+      const w = at(k, t);
+      if (!quiet) tags += tag(w, fmt(f), o);
+      else if (anim?.kind === 'move') tags += `<circle class="dot" opacity="${o}" cx="${w.x}" cy="${w.y}" r="${2 + 6 * Math.sqrt(f)}"/>`;
     }
   }
   for (const n of nodes) {
     const p = P[n.id], sink = !outdeg(n.id);
-    circles += `<g class="node ${from === n.id ? 'sel' : ''}" data-node="${n.id}" transform="translate(${p.x} ${p.y})">
+    circles += `<g class="node ${from === n.id || focus === n.id ? 'sel' : ''}" data-node="${n.id}" transform="translate(${p.x} ${p.y})">
       <circle r="${p.r}"/>${sink ? `<circle class="ring" style="fill:none" r="${p.r + 5}"/><text class="sinklabel" style="fill:var(--muted)" y="${p.r + 20}">nyelő</text>` : ''}
-      <text y="${-5 * S}" font-size="${Math.max(11, 13 * S)}">${n.id}</text>
-      <text y="${13 * S}" font-size="${Math.max(12, 16 * S)}" font-weight="700">${fmt(p.v)}</text></g>`;
+      <text y="${-5 * S}" font-size="${Math.max(11, 13 * S)}">${team(n.id)?.[0] ?? n.id}</text>
+      <text y="${13 * S}" font-size="${pl ? Math.max(11, 14 * S) : Math.max(12, 16 * S)}" font-weight="700">${pl ? p.v.toFixed(2).replace('.', ',') : fmt(p.v)}</text></g>`;
   }
   let preview = '';
   if (tool === 'edge' && from && pointer) {
@@ -441,9 +512,15 @@ function drawPanel(P) {
       el = document.createElement('div');
       el.className = 'bar';
       el.dataset.id = n.id;
-      el.innerHTML = `<b>${n.id}</b><div><i></i></div><span></span>`;
+      const t = team(n.id);
+      el.innerHTML = `<b>${t ? t[0] : n.id}</b><div><i></i></div><span></span>${t ? `<em>${nodes.indexOf(n) + 1}.</em>` : ''}`;
+      if (t) {
+        el.title = t[1];
+        el.onclick = () => pick(n.id);
+      }
       box.append(el);
     }
+    el.classList.toggle('sel', n.id === (hovered || picked));
     el.style.transform = `translateY(${i * 28}px)`;
     el.querySelector('i').style.width = 100 * P[n.id].v / max + '%';
     el.querySelector('span').textContent = fmt(P[n.id].v);
@@ -472,6 +549,15 @@ const HINT = {
   del: 'Kattints a törlendő csúcsra vagy élre.'
 };
 function say(text) {
+  const id = hovered || picked, t = id && team(id);
+  if (t) {
+    const [, name, w, d, l] = t, rank = 1 + nodes.filter(n => n.v > node(id).v + 1e-9).length;
+    text = `${name}: ${w} győzelem, ${d} döntetlen, ${l} vereség. Tabella: ${nodes.indexOf(node(id)) + 1}. hely, PageRank: ` +
+      (history.length ? `${rank}. hely.` : 'még nem indult el.') + (phase ? '' : ' Zöld nyíl: neki adnak, szürke: ő ad.');
+  } else if (!text && TABS[tab].teams) {
+    text = phase ? 'Minden csapat egyenlően szétosztja az értékét azok között, akik legyőzték, vagy akikkel döntetlent játszott. Kattints egy csapatra a számokhoz.'
+      : 'Kattints egy csapatra, hogy csak az ő meccsei látsszanak. Az nyer sokat, aki olyanokat győz le, akiket mások ritkán.';
+  }
   if (!text) {
     const sinks = nodes.filter(n => !outdeg(n.id)).map(n => n.id);
     if (phase && anim?.kind === 'move') text = 'Az értékek átvándorolnak: az induló csúcsból levonjuk, az érkezőhöz hozzáadjuk.';
@@ -508,12 +594,27 @@ function addEdge(a, b) {
   edges.push({ a, b });
   edited(`Új él: ${a} → ${b}.`);
 }
+function pick(id) {
+  picked = picked === id ? null : id;
+  hovered = null;
+  say();
+  draw();
+}
+function hover(id) {
+  if (id === hovered) return;
+  hovered = id;
+  say();
+  draw();
+}
+svg.addEventListener('pointerleave', () => { if (!drag) hover(null); });
 svg.addEventListener('pointerdown', ev => {
   if (ev.button) return;
   const p = pos(ev), n = nodeAt(p);
   if (tool === 'move' && n) {
-    drag = { n, dx: n.x * W - p.x, dy: n.y * H - p.y };
+    drag = { n, dx: n.x * W - p.x, dy: n.y * H - p.y, p, moved: false };
     svg.setPointerCapture(ev.pointerId);
+  } else if (tool === 'move' && picked) {
+    pick(picked);
   } else if (tool === 'node') {
     if (n) return say('Itt már van csúcs, válassz üres helyet.');
     const id = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].find(c => !node(c));
@@ -545,11 +646,19 @@ svg.addEventListener('pointerdown', ev => {
 });
 svg.addEventListener('pointermove', ev => {
   const p = pos(ev);
+  if (drag && !drag.moved && Math.hypot(p.x - drag.p.x, p.y - drag.p.y) < 5) return;
+  if (drag) drag.moved = true;
+  else if (TABS[tab].teams && ev.pointerType === 'mouse') hover(nodeAt(p)?.id ?? null);
   if (drag) { place(drag.n, { x: p.x + drag.dx, y: p.y + drag.dy }); draw(); }
   else if (tool === 'edge' && from) { pointer = p; draw(); }
 });
 svg.addEventListener('pointerup', ev => {
-  if (drag) { drag = null; save(); }
+  if (drag) {
+    const { n, moved } = drag;
+    drag = null;
+    if (moved) save();
+    else if (TABS[tab].teams) pick(n.id);
+  }
   else if (tool === 'edge' && from) {
     const n = nodeAt(pos(ev));
     if (n && n.id !== from) { const a = from; from = null; addEdge(a, n.id); }
@@ -601,7 +710,7 @@ TABS.forEach((_, i) => {
   $('tab' + i).onclick = () => { if (i !== tab) openTab(i); };
   $('tab' + i).onkeydown = ev => {
     if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight') return;
-    openTab(1 - tab);
+    openTab((tab + (ev.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length);
     $('tab' + tab).focus();
   };
 });
@@ -621,7 +730,7 @@ new ResizeObserver(() => {
   draw();
 }).observe(svg);
 $('jump').checked = false;
-openTab(location.hash === '#nyelo-nelkul' ? 1 : 0);
+openTab(Math.max(0, HASH.indexOf(location.hash)));
 </script>
 </body>
 </html>
